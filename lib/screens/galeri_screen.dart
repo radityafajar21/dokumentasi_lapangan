@@ -6,45 +6,189 @@ import '../utils/izin_perangkat.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/foto_card.dart';
 import 'detail_foto_screen.dart';
+import 'kamera_preview_screen.dart';
 
-class GaleriScreen extends StatelessWidget {
+enum UrutanFoto { terbaru, terlama, judulAZ, judulZA }
+
+class GaleriScreen extends StatefulWidget {
   const GaleriScreen({super.key});
 
   @override
+  State<GaleriScreen> createState() => _GaleriScreenState();
+}
+
+class _GaleriScreenState extends State<GaleriScreen> {
+  final TextEditingController _cariController = TextEditingController();
+  final Set<String> _idTerpilih = {};
+  UrutanFoto _urutan = UrutanFoto.terbaru;
+
+  bool get _modeSeleksi => _idTerpilih.isNotEmpty;
+
+  @override
+  void dispose() {
+    _cariController.dispose();
+    super.dispose();
+  }
+
+  List<FotoDokumentasi> _filterDanUrutkan(List<FotoDokumentasi> sumber) {
+    final kataKunci = _cariController.text.trim().toLowerCase();
+    final hasil = sumber.where((foto) {
+      return foto.judul.toLowerCase().contains(kataKunci);
+    }).toList();
+
+    hasil.sort((a, b) {
+      switch (_urutan) {
+        case UrutanFoto.terbaru:
+          return b.waktuAmbil.compareTo(a.waktuAmbil);
+        case UrutanFoto.terlama:
+          return a.waktuAmbil.compareTo(b.waktuAmbil);
+        case UrutanFoto.judulAZ:
+          return a.judul.toLowerCase().compareTo(b.judul.toLowerCase());
+        case UrutanFoto.judulZA:
+          return b.judul.toLowerCase().compareTo(a.judul.toLowerCase());
+      }
+    });
+    return hasil;
+  }
+
+  void _toggleSeleksi(String id) {
+    setState(() {
+      if (_idTerpilih.contains(id)) {
+        _idTerpilih.remove(id);
+      } else {
+        _idTerpilih.add(id);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final sedangMemuat = context.watch<DokumentasiProvider>().sedangMemuat;
+    final provider = context.watch<DokumentasiProvider>();
+    final sedangMemuat = provider.sedangMemuat;
+    final daftarTampil = _filterDanUrutkan(provider.daftarFoto);
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Dokumentasi Lapangan'),
         backgroundColor: Colors.deepPurple,
         foregroundColor: Colors.white,
+        leading: _modeSeleksi
+            ? IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () => setState(() => _idTerpilih.clear()),
+              )
+            : null,
+        title: Text(
+          _modeSeleksi
+              ? '${_idTerpilih.length} terpilih'
+              : 'Dokumentasi Lapangan',
+        ),
+        actions: _modeSeleksi
+            ? [
+                if (_idTerpilih.length == 1)
+                  IconButton(
+                    icon: const Icon(Icons.edit),
+                    tooltip: 'Ubah Judul',
+                    onPressed: () {
+                      final foto = provider.daftarFoto
+                          .firstWhere((f) => f.id == _idTerpilih.first);
+                      setState(() => _idTerpilih.clear());
+                      _tampilkanDialogUbahJudul(context, provider, foto);
+                    },
+                  ),
+                IconButton(
+                  icon: const Icon(Icons.delete),
+                  tooltip: 'Hapus Terpilih',
+                  onPressed: () => _konfirmasiHapusBanyak(context, provider),
+                ),
+              ]
+            : [
+                PopupMenuButton<UrutanFoto>(
+                  icon: const Icon(Icons.sort),
+                  tooltip: 'Urutkan',
+                  onSelected: (pilihan) => setState(() => _urutan = pilihan),
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: UrutanFoto.terbaru,
+                      child: Text('Terbaru'),
+                    ),
+                    PopupMenuItem(
+                      value: UrutanFoto.terlama,
+                      child: Text('Terlama'),
+                    ),
+                    PopupMenuItem(
+                      value: UrutanFoto.judulAZ,
+                      child: Text('Judul A–Z'),
+                    ),
+                    PopupMenuItem(
+                      value: UrutanFoto.judulZA,
+                      child: Text('Judul Z–A'),
+                    ),
+                  ],
+                ),
+              ],
       ),
-      body: Consumer<DokumentasiProvider>(
-        builder: (context, provider, child) {
-          if (provider.kosong) return const EmptyState();
-          return GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 0.85,
+      body: Column(
+        children: [
+          if (!provider.kosong)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: TextField(
+                controller: _cariController,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: 'Cari judul foto...',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _cariController.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _cariController.clear();
+                            setState(() {});
+                          },
+                        )
+                      : null,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  isDense: true,
+                ),
+              ),
             ),
-            itemCount: provider.daftarFoto.length,
-            itemBuilder: (context, indeks) {
-              final foto = provider.daftarFoto[indeks];
-              return _itemGaleri(context, provider, foto);
-            },
-          );
-        },
+          Expanded(
+            child: provider.kosong
+                ? const EmptyState()
+                : daftarTampil.isEmpty
+                    ? const Center(
+                        child: Text('Tidak ada foto yang cocok.'),
+                      )
+                    : GridView.builder(
+                        padding: const EdgeInsets.all(16),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                          childAspectRatio: 0.85,
+                        ),
+                        itemCount: daftarTampil.length,
+                        itemBuilder: (context, indeks) {
+                          final foto = daftarTampil[indeks];
+                          return _itemGaleri(context, provider, foto);
+                        },
+                      ),
+          ),
+        ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: sedangMemuat ? null : () => _tampilkanPilihanSumber(context),
-        tooltip: 'Tambah foto',
-        child: sedangMemuat
-            ? const CircularProgressIndicator()
-            : const Icon(Icons.add_a_photo),
-      ),
+      floatingActionButton: _modeSeleksi
+          ? null
+          : FloatingActionButton(
+              onPressed:
+                  sedangMemuat ? null : () => _tampilkanPilihanSumber(context),
+              tooltip: 'Tambah foto',
+              child: sedangMemuat
+                  ? const CircularProgressIndicator()
+                  : const Icon(Icons.add_a_photo),
+            ),
     );
   }
 
@@ -53,9 +197,12 @@ class GaleriScreen extends StatelessWidget {
     DokumentasiProvider provider,
     FotoDokumentasi foto,
   ) {
+    final terpilih = _idTerpilih.contains(foto.id);
+
     return Dismissible(
       key: ValueKey(foto.id),
-      direction: DismissDirection.endToStart,
+      direction:
+          _modeSeleksi ? DismissDirection.none : DismissDirection.endToStart,
       background: Container(
         color: Colors.red,
         alignment: Alignment.centerRight,
@@ -71,8 +218,16 @@ class GaleriScreen extends StatelessWidget {
       },
       child: FotoCard(
         foto: foto,
-        onTap: () => _bukaDetail(context, foto),
-        onLongPress: () => _tampilkanOpsi(context, provider, foto),
+        modeSeleksi: _modeSeleksi,
+        terpilih: terpilih,
+        onTap: () {
+          if (_modeSeleksi) {
+            _toggleSeleksi(foto.id);
+          } else {
+            _bukaDetail(context, foto);
+          }
+        },
+        onLongPress: () => _toggleSeleksi(foto.id),
       ),
     );
   }
@@ -83,6 +238,76 @@ class GaleriScreen extends StatelessWidget {
         builder: (_) => DetailFotoScreen(foto: foto, pathFoto: foto.pathFoto),
       ),
     );
+  }
+
+  Future<void> _tampilkanDialogUbahJudul(
+    BuildContext context,
+    DokumentasiProvider provider,
+    FotoDokumentasi foto,
+  ) async {
+    final controller = TextEditingController(text: foto.judul);
+    final hasil = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Ubah Judul'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Judul foto',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () {
+              final judulBaru = controller.text.trim();
+              if (judulBaru.isEmpty) return;
+              Navigator.of(dialogContext).pop(judulBaru);
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    if (hasil != null && hasil.isNotEmpty) {
+      provider.ubahJudul(foto.id, hasil);
+    }
+  }
+
+  Future<void> _konfirmasiHapusBanyak(
+    BuildContext context,
+    DokumentasiProvider provider,
+  ) async {
+    final jumlah = _idTerpilih.length;
+    final yakin = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Hapus Foto Terpilih'),
+        content: Text('Hapus $jumlah foto terpilih dari galeri?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+
+    if (yakin ?? false) {
+      provider.hapusBanyak(Set<String>.from(_idTerpilih));
+      setState(() => _idTerpilih.clear());
+    }
   }
 
   Future<bool> _konfirmasiHapus(
@@ -109,40 +334,6 @@ class GaleriScreen extends StatelessWidget {
     return hasil ?? false;
   }
 
-  void _tampilkanOpsi(
-    BuildContext context,
-    DokumentasiProvider provider,
-    FotoDokumentasi foto,
-  ) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.visibility),
-              title: const Text('Lihat Detail'),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _bukaDetail(context, foto);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete),
-              title: const Text('Hapus Foto'),
-              onTap: () async {
-                Navigator.of(sheetContext).pop();
-                final yakin = await _konfirmasiHapus(context, foto);
-                if (yakin) provider.hapusFoto(foto.id);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _tampilkanPilihanSumber(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
@@ -156,6 +347,18 @@ class GaleriScreen extends StatelessWidget {
               onTap: () {
                 Navigator.of(sheetContext).pop();
                 _tambahFoto(context, dariKamera: true);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera),
+              title: const Text('Kamera Langsung (Live Preview)'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const KameraPreviewScreen(),
+                  ),
+                );
               },
             ),
             ListTile(
